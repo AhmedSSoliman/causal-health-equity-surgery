@@ -1,0 +1,13 @@
+# Patient-level caches and run outputs: never commit
+.cache/
+causal_sfm/.cache/
+causal_sfm/outputs/
+slurm_logs/
+*.pkl
+*.parquet
+*.csv.gz
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.env
