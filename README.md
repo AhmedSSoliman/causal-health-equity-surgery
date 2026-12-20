@@ -98,3 +98,7 @@ Plecko D, Secombe P, Clarke A, et al. An algorithmic approach for causal health 
 ## Authors
 
 Ahmed Soliman, Tezcan Ozrazgat-Baslanti, Drago Plecko, Azra Bihorac. University of Florida, and University of California, Los Angeles.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
