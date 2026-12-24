@@ -11,7 +11,9 @@ Notation (X = race, Z = confounders, W = mediators, Y = outcome):
     -IE  = indirect effect (mediated through W)
     -CE  = confounded effect (spurious via Z)
 """
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
+from multiprocessing import get_context
 
 import numpy as np
 import pandas as pd
@@ -195,6 +197,44 @@ def decompose_spec(df, outcome_col, confounder_cols, mediator_cols, categorical_
                      confounder_categorical=confounder_categorical, cluster_col=cluster_col)
 
 
+# The gradient-boosting fits leak native memory on every replicate (gc does not
+# recover it), so replicates run in short-lived processes of this many each.
+BOOT_BATCH = 25
+
+
+def _bootstrap_batch(start, stop, work, outcome_col, confounder_cols, mediator_cols,
+                     categorical_cols, random_state, spec):
+    """Run replicates start..stop-1; None marks a failed replicate.
+
+    The random stream is replayed from the seed, so results do not depend on batching.
+    """
+    rng = np.random.default_rng(random_state)
+    cluster_col = spec["cluster_col"]
+    if cluster_col:
+        codes = pd.factorize(work[cluster_col])[0]
+        n_cl = codes.max() + 1
+    out = []
+    for i in range(stop):
+        if cluster_col:
+            # times each patient is drawn -> repeat all of that patient's rows
+            draws = np.bincount(rng.integers(0, n_cl, n_cl), minlength=n_cl)
+        else:
+            idx = rng.integers(0, len(work), len(work))
+        if i < start:
+            continue
+        if cluster_col:
+            idx = np.repeat(np.arange(len(work)), draws[codes])
+        bs = work.iloc[idx].reset_index(drop=True)
+        try:
+            r = decompose_spec(bs, outcome_col, confounder_cols, mediator_cols,
+                               categorical_cols, n_splits=3, random_state=random_state, **spec)
+            out.append(r.as_dict(pp=False))
+        except Exception as e:
+            print(f"  replicate {i} failed: {e!r}", flush=True)
+            out.append(None)
+    return out
+
+
 def decompose_with_ci(df, outcome_col, confounder_cols, mediator_cols, categorical_cols,
                       n_bootstrap=config.N_BOOTSTRAP, n_splits=config.N_SPLITS,
                       random_state=config.RANDOM_STATE, alpha=0.05,
@@ -208,7 +248,6 @@ def decompose_with_ci(df, outcome_col, confounder_cols, mediator_cols, categoric
     point = decompose_spec(df, outcome_col, confounder_cols, mediator_cols,
                            categorical_cols, n_splits, random_state, **spec)
 
-    rng = np.random.default_rng(random_state)
     boot = {"TV": [], "DE": [], "-IE": [], "-CE": []}
     # Resample only the columns the decomposition uses: copying the full cohort frame
     # on every replicate ran a 500-replicate IDEALIST job out of memory (2026-12-18).
@@ -219,28 +258,29 @@ def decompose_with_ci(df, outcome_col, confounder_cols, mediator_cols, categoric
     needed = list(dict.fromkeys(c for c in needed if c in df.columns))
     work = df[needed].dropna(subset=[outcome_col]).reset_index(drop=True)
 
-    if cluster_col:
-        codes = pd.factorize(work[cluster_col])[0]
-        if (codes < 0).any():
-            raise ValueError(f"missing {cluster_col}")
-        n_cl = codes.max() + 1
-    for _ in range(n_bootstrap):
-        if cluster_col:
-            # times each patient is drawn -> repeat all of that patient's rows
-            draws = np.bincount(rng.integers(0, n_cl, n_cl), minlength=n_cl)
-            idx = np.repeat(np.arange(len(work)), draws[codes])
+    if cluster_col and work[cluster_col].isna().any():
+        raise ValueError(f"missing {cluster_col}")
+    args = (work, outcome_col, confounder_cols, mediator_cols, categorical_cols,
+            random_state, spec)
+    failed = 0
+    for start in range(0, n_bootstrap, BOOT_BATCH):
+        stop = min(start + BOOT_BATCH, n_bootstrap)
+        if n_bootstrap <= BOOT_BATCH:
+            reps = _bootstrap_batch(start, stop, *args)
         else:
-            idx = rng.integers(0, len(work), len(work))
-        bs = work.iloc[idx].reset_index(drop=True)
-        try:
-            r = decompose_spec(bs, outcome_col, confounder_cols, mediator_cols,
-                               categorical_cols, n_splits=3, random_state=random_state, **spec)
-            d = r.as_dict(pp=False)
+            # A new process per batch, so leaked memory returns to the system. An
+            # out-of-memory kill raises BrokenProcessPool here instead of hanging.
+            with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as ex:
+                reps = ex.submit(_bootstrap_batch, start, stop, *args).result()
+        for d in reps:
+            if d is None:
+                failed += 1
+                continue
             for k in boot:
                 boot[k].append(d[k])
-        except Exception:
-            continue
-        del bs, idx
+        print(f"  bootstrap {stop}/{n_bootstrap}", flush=True)
+    if failed:
+        print(f"  WARNING: {failed}/{n_bootstrap} bootstrap replicates failed", flush=True)
 
     lo, hi = 100 * alpha / 2, 100 * (1 - alpha / 2)
     point.ci = {

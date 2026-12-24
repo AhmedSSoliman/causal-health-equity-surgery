@@ -55,6 +55,7 @@ causal_sfm/
 scripts/
   run_slurm.sh           Slurm template for the full pipeline
   run_idealist_split.sh  Slurm template for the IDEALIST run in three stages
+  run_mimic.sh           Slurm template for the MIMIC-IV run
 ```
 
 ## Setup

@@ -243,13 +243,24 @@ def _attach_drg(df, hosp_path):
     return df
 
 
+# Every MIMIC-IV v3.1 admission_type, mapped explicitly. Fix 2026-12-21: the earlier
+# substring match on "EMERGENCY" missed "EW EMER." and "DIRECT EMER.", so emergency
+# and same-day surgical admissions were counted as Medical.
+ADMISSION_TYPE_MAP = {
+    "ELECTIVE": "Elective Surgery",
+    "SURGICAL SAME DAY ADMISSION": "Elective Surgery",
+    "EW EMER.": "Emergency",
+    "DIRECT EMER.": "Emergency",
+    "URGENT": "Emergency",
+    "OBSERVATION ADMIT": "Medical",
+    "EU OBSERVATION": "Medical",
+    "DIRECT OBSERVATION": "Medical",
+    "AMBULATORY OBSERVATION": "Medical",
+}
+
+
 def _adm_type_sfm(s):
-    s = str(s).upper()
-    if "ELECTIVE" in s:
-        return "Elective Surgery"
-    if "EMERGENCY" in s or "URGENT" in s or "EU" in s:
-        return "Emergency"
-    return "Medical"
+    return ADMISSION_TYPE_MAP[str(s).strip().upper()]  # KeyError on an unknown type
 
 
 def build_cohort(use_cache=True):

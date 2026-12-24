@@ -10,6 +10,10 @@ from . import config
 from .decomposition import decompose_spec
 
 
+# Strata with fewer minority patients than this are reported as missing.
+MIN_MINORITY = 20
+
+
 def compute_heterogeneous_effects(df, outcome_col, confounder_cols, mediator_cols,
                                   categorical_cols, age_col="age", admission_col="admission_type_sfm",
                                   age_bins=None, age_labels=None):
@@ -32,7 +36,7 @@ def compute_heterogeneous_effects(df, outcome_col, confounder_cols, mediator_col
         for stratum in age_labels:
             sub = df[(df[admission_col] == adm) & (df["_age_stratum"] == stratum)]
             sub = sub.dropna(subset=[outcome_col])
-            if len(sub) < 50 or sub["race_majority"].nunique() < 2:
+            if len(sub) < 50 or (sub["race_majority"] == 1).sum() == 0 or (sub["race_majority"] == 0).sum() < MIN_MINORITY:
                 rows.append({"admission_type": adm, "age_stratum": stratum,
                              "n": len(sub), "DE_pp": np.nan})
                 continue

@@ -62,6 +62,7 @@ OUTCOME_LABELS = {
 }
 FEATURE_LABELS = {
     "age_z": "Age", "age": "Age", "sex_male": "Male sex", "cci": "CCI",
+    "sofa_miss": "No SOFA score", "aps_apache": "APACHE IV APS",
     "sofa_periop": "SOFA (periop)", "sofa_24h": "SOFA (24h)",
     "svi_theme1_miss": "SVI missing", "ses_svi_theme1": "SVI Theme 1",
 }
@@ -353,6 +354,7 @@ def _heatmap_run(rows, title, ids, w_in=HALF_W):
     for r in rows:
         adm += [r["admission_type"]] if r["admission_type"] not in adm else []
         strat += [r["age_stratum"]] if r["age_stratum"] not in strat else []
+    strat.sort()  # a first row with missing strata must not set the column order
     val = {(r["admission_type"], r["age_stratum"]): float(r["DE_pp"]) for r in rows}
     vmax = max(abs(v) for v in val.values())
 
@@ -423,7 +425,16 @@ def fig1(part, ids):
                         dict(name="White", values=maj, color=WHITE_GRP, labels="0.0"),
                         dict(name=mino, values=mn, color=MIN_GRP, labels="0.0")])])
         runs.append(_chart_run(part, spec, HALF_W, 3.0, ids, f"Figure 1 {cohort}"))
-    return [runs]
+    paras = [runs]
+    if _have("eicu", "descriptives.csv"):
+        d = {r["race_majority"]: r for r in _csv("eicu", "descriptives.csv")}
+        rate = lambda g: [round(100 * float(d[g][k]), 2) for k in ("mortality", "readmit", "aki")]
+        spec = dict(cats=["Mortality", "ICU readmit (same stay)", "AKI KDIGO"], title="eICU",
+                    val_title="Outcome rate (%)", val_min=0, val_fmt="0", gap=60, groups=[("bar", [
+                        dict(name="White", values=rate("1"), color=WHITE_GRP, labels="0.0"),
+                        dict(name="AA", values=rate("0"), color=MIN_GRP, labels="0.0")])])
+        paras.append([_chart_run(part, spec, HALF_W, 3.0, ids, "Figure 1 eICU")])
+    return paras
 
 
 def _decomp_cells():
@@ -431,6 +442,8 @@ def _decomp_cells():
     cells = [("IDEALIST", k, idj["outcomes"][k]) for k in
              ["icu_postop", "icu_any_30d", "mortality", "aki_postop", "aki_postop_adm"]]
     cells += [("MIMIC-IV", k, mij["outcomes"][k]) for k in ["mortality", "icu_readmit_30d", "aki_kdigo"]]
+    if _have("eicu", "results.json"):
+        cells += [("eICU", k, o) for k, o in _json("eicu")["outcomes"].items()]
     return cells
 
 
@@ -447,14 +460,19 @@ def fig2(part, ids):
 
 def fig3(part, ids):
     panels = [("idealist", "IDEALIST: ICU post-op DE (pp), age quartile"),
-              ("mimic", "MIMIC-IV: mortality DE (pp), age group")]
-    return [[_heatmap_run(_csv(key, "heterogeneous_effects.csv"), title, ids)
-             for key, title in panels if _have(key, "heterogeneous_effects.csv")]]
+              ("mimic", "MIMIC-IV: mortality DE (pp), age group"),
+              ("eicu", "eICU: mortality DE (pp), age group")]
+    runs = [_heatmap_run(_csv(key, "heterogeneous_effects.csv"), title, ids)
+            for key, title in panels if _have(key, "heterogeneous_effects.csv")]
+    return [runs[i:i + 2] for i in range(0, len(runs), 2)]
 
 
 def fig4(part, ids):
     runs = []
-    for cohort, key, mino in [("IDEALIST", "idealist", "AA"), ("MIMIC-IV", "mimic", "Black")]:
+    for cohort, key, mino in [("IDEALIST", "idealist", "AA"), ("MIMIC-IV", "mimic", "Black"),
+                              ("eICU", "eicu", "AA")]:
+        if not _have(key, "tipping_over.csv"):
+            continue
         rows = _csv(key, "tipping_over.csv")
         rr = [round(float(r["RR"]), 4) for r in rows]
         spec = dict(cats=[r["admission_type"] for r in rows], title=f"{cohort} ({mino} / White)",
@@ -465,12 +483,12 @@ def fig4(part, ids):
                                           point_colors={i: (CRIMSON if v > 1 else NAVY)
                                                         for i, v in enumerate(rr)})])])
         runs.append(_chart_run(part, spec, HALF_W, 2.6, ids, f"Figure 4 {cohort}"))
-    return [runs]
+    return [runs[i:i + 2] for i in range(0, len(runs), 2)]
 
 
 def fig5(part, ids):
     paras = []
-    for cohort, key in [("IDEALIST", "idealist"), ("MIMIC-IV", "mimic")]:
+    for cohort, key in [("IDEALIST", "idealist"), ("MIMIC-IV", "mimic"), ("eICU", "eicu")]:
         if not _have(key, "love_plot.csv"):
             continue
         rows = sorted(_csv(key, "love_plot.csv"), key=lambda r: -abs(float(r["smd_before"])))

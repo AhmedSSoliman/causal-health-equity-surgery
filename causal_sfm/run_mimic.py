@@ -45,7 +45,7 @@ def run(use_cache=True, n_bootstrap=config.N_BOOTSTRAP, out_dir=None):
     print("\n--- Heterogeneous direct effects ---")
     het = heterogeneous.compute_heterogeneous_effects(
         df, "mortality", coh.CONFOUNDERS, coh.MEDIATORS, coh.CATEGORICAL,
-        age_bins=[18, 50, 65, 75, 200], age_labels=["18-49", "50-64", "65-74", "75+"])
+        age_bins=[18, 50, 65, 75, 200], age_labels=["18-50", "51-65", "66-75", "76+"])
     het.to_csv(os.path.join(out_dir, "heterogeneous_effects.csv"), index=False)
     plotting.plot_heterogeneous(het, out_dir, "heterogeneous.png", "MIMIC-IV — Heterogeneous DE (mortality)")
 
